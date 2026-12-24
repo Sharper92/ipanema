@@ -1,6 +1,11 @@
 {
   "name": "ipanema-dance",
   "private": true,
+  "author": {
+    "name": "Сергей Андреевич (Sharper92)",
+    "url": "https://github.com/Sharper92"
+  },
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "version": "1.0.0",
   "engines": {

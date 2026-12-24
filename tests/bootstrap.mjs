@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 // Initial launch, concurrent startup and a defensive failure on an unrelated database.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'

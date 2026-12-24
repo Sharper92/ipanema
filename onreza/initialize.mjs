@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 import schema from './schema.sql'
 
 // Bootstrap only a blank application database. No ALTERs, DROP statements or

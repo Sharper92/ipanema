@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 // ONREZA terminates HTTPS. Plain HTTP is only used on an explicit loopback run.
 import { createServer } from 'node:http'
 import pg from 'pg'

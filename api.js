@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 // Public API for D1 and PostgreSQL. No writes on first visit. The two example calendars are
 // constants until an administrator explicitly publishes a replacement.
 const EXAMPLES = [

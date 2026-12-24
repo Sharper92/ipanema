@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 import { build } from 'esbuild'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'

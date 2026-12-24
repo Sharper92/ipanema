@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 import { api } from './api.js'
 import assets from 'embedded-files'
 const policy = {

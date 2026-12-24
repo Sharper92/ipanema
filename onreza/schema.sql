@@ -1,3 +1,4 @@
+-- © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 -- Initial schema for a new PostgreSQL database. The sample calendars remain
 -- in the application until their owners publish a revised schedule.
 CREATE TABLE admins (

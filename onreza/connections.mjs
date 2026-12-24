@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 import { setTimeout as wait } from 'node:timers/promises'
 
 // Never log a driver error verbatim. It may contain connection details.

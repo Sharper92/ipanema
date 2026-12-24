@@ -1,3 +1,4 @@
+# © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 """Black-box API tests for the Worker/D1 or Node/PostgreSQL. Python 3.9+.
 
 From the project directory after installing Node dependencies, run:

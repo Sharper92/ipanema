@@ -1,3 +1,4 @@
+-- © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 CREATE TABLE admins (
   slug TEXT PRIMARY KEY NOT NULL,
   phone TEXT NOT NULL UNIQUE,

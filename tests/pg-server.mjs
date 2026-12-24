@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 // Only for throwaway PostgreSQL clusters. Each --data directory owns a distinct
 // database, retained in that cluster so a server restart can test persistence.
 import { spawn } from 'node:child_process'

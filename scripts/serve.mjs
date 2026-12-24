@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 import { Miniflare } from 'miniflare'
 import { parseArgs } from 'node:util'
 import { readFile, readdir } from 'node:fs/promises'

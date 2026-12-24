@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 // Inject faults only into a fresh, isolated D1 or local test PostgreSQL.
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'

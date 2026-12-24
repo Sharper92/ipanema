@@ -1,3 +1,4 @@
+// © 2026 Сергей Андреевич (Sharper92), разработчик проекта. Все права защищены.
 // PostgreSQL counterparts of the SQLite expressions used by the shared API.
 // The clock is evaluated at statement start, after any calendar lock wait.
 const dialect = {
