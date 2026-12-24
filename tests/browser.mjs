@@ -6,12 +6,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
+const postgres = process.env.IPANEMA_PG_TEST === '1'
+const artifact = postgres ? 'release/index.cjs' : 'dist/server/index.js'
+const launcher = postgres ? 'tests/pg-server.mjs' : 'scripts/serve.mjs'
 const hash = createHash('sha256')
-  .update(await readFile('dist/server/index.js'))
+  .update(await readFile(artifact))
   .digest('hex')
-console.log('Worker SHA-256', hash)
+console.log(artifact, 'SHA-256', hash)
 const root = await mkdtemp(join(tmpdir(), 'ipanema-e2e-'))
-const server = spawn(process.execPath, ['scripts/serve.mjs', '--port', '0', '--data', root], {
+const server = spawn(process.execPath, [launcher, '--port', '0', '--data', root], {
   stdio: ['ignore', 'pipe', 'inherit'],
 })
 let browser
@@ -32,6 +35,10 @@ async function snap(page, name) {
 try {
   const origin = await new Promise((ok, fail) => {
     const timer = setTimeout(() => fail(Error('Server timeout')), 18000)
+    server.once('exit', () => {
+      clearTimeout(timer)
+      fail(Error('Server exited during startup'))
+    })
     server.stdout.on('data', (data) => {
       const url = String(data).match(/http:\/\/127\.0\.0\.1:\d+/)
       if (url) {
@@ -333,8 +340,10 @@ try {
   throw e
 } finally {
   await browser?.close()
-  const exit = once(server, 'exit')
-  server.kill()
-  if (server.exitCode === null) await exit
+  if (server.exitCode === null && server.signalCode === null) {
+    const exit = once(server, 'exit')
+    server.kill()
+    await exit
+  }
   await rm(root, { recursive: true, force: true })
 }

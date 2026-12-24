@@ -8,3 +8,5 @@ dist/
 *.db*
 *.sqlite*
 __pycache__/
+release/
+.onreza/

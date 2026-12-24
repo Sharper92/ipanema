@@ -1,4 +1,4 @@
-// Public API for D1. No writes on first visit. The two example calendars are
+// Public API for D1 and PostgreSQL. No writes on first visit. The two example calendars are
 // constants until an administrator explicitly publishes a replacement.
 const EXAMPLES = [
   [
@@ -45,6 +45,23 @@ const dateAtOffset = (date, n) => new Date(Date.parse(date) + n * 86400000).toIS
 const weekDay = (date) => new Date(date).getUTCDay() || 7
 const unix = () => Math.floor(Date.now() / 1000)
 const sql = (db, text, ...values) => db.prepare(text).bind(...values)
+const sqlite = {
+  epoch: 'unixepoch()',
+  localNow: "strftime('%Y-%m-%dT%H:%M','now','+3 hours')",
+  matchingRule: `SELECT 1 FROM json_each(?) AS rule
+          WHERE json_extract(rule.value,'$.day')=(CAST(strftime('%w',occupied.date) AS INTEGER)+6)%7+1
+            AND json_extract(rule.value,'$.time')=occupied.time
+            AND json_extract(rule.value,'$.title')=occupied.title
+            AND (json_extract(rule.value,'$.capacity')=1)=occupied.individual
+            AND json_extract(rule.value,'$.capacity')>=occupied.taken`,
+  eventPayload: "json_set(?, '$.bookingId', id)",
+}
+const dialect = (db) => db.dialect ?? sqlite
+// D1 provides serial transactions for batches. PostgreSQL uses a per-calendar
+// write lock and a stable snapshot when reading related sets of rows.
+const calendarWrite = (db, slug, statements) =>
+  db.calendarWrite ? db.calendarWrite(slug, statements) : db.batch(statements)
+const snapshot = (db, statements) => (db.snapshot ? db.snapshot(statements) : db.batch(statements))
 
 class RequestProblem extends Error {
   constructor(status, message) {
@@ -140,7 +157,7 @@ async function identity(db, request, role, required = true) {
     digest &&
     (await sql(
       db,
-      'SELECT phone FROM sessions WHERE digest=? AND role=? AND expires>unixepoch()',
+      `SELECT phone FROM sessions WHERE digest=? AND role=? AND expires>${dialect(db).epoch}`,
       digest,
       role,
     ).first())
@@ -150,7 +167,7 @@ async function identity(db, request, role, required = true) {
 
 // Issue the cookie only if its associated transaction succeeded. The guard
 // links session rotation to the newly stored booking/registration, if any.
-async function rotate(db, request, headers, role, phone, guard = '1', params = []) {
+async function rotate(db, request, headers, role, phone, guard = '1=1', params = []) {
   const previous = await session(request, role)
   const token = phone ? hex(crypto.getRandomValues(new Uint8Array(32))) : ''
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : ''
@@ -161,7 +178,7 @@ async function rotate(db, request, headers, role, phone, guard = '1', params = [
   const ops = [
     sql(
       db,
-      `DELETE FROM sessions WHERE (expires<=unixepoch() OR
+      `DELETE FROM sessions WHERE (expires<=${dialect(db).epoch} OR
     (role=? AND digest=?)) AND (${guard})`,
       role,
       previous,
@@ -173,7 +190,7 @@ async function rotate(db, request, headers, role, phone, guard = '1', params = [
       sql(
         db,
         `INSERT INTO sessions (digest,role,phone,expires)
-      SELECT ?,?,?,unixepoch()+? WHERE ${guard}`,
+      SELECT ?,?,?,${dialect(db).epoch}+? WHERE ${guard}`,
         await tokenHash(token),
         role,
         phone,
@@ -270,7 +287,6 @@ async function login(db, request, headers, data) {
 const stale = 'Расписание изменилось в другом окне. Обновите страницу и проверьте изменения.'
 const changedSlot = 'Занятие изменилось. Обновите расписание и выберите время заново.'
 const unavailable = 'Это время недоступно. Обновите расписание и выберите другое занятие.'
-const localNowSQL = "strftime('%Y-%m-%dT%H:%M','now','+3 hours')"
 
 async function publish(db, request, data) {
   const { profile: a, digest } = await owner(db, request)
@@ -283,25 +299,20 @@ async function publish(db, request, data) {
   const json = JSON.stringify(rules)
   // One conditional write validates the live session, revision and all occupied
   // future classes. In particular a booking racing a deletion cannot be erased.
-  const updated = await sql(
+  const change = sql(
     db,
     `
     INSERT INTO admins (slug,phone,first,last,business,version,rules)
     SELECT ?,?,?,?,?,?,?
-    WHERE EXISTS (SELECT 1 FROM sessions WHERE digest=? AND role='admin' AND phone=? AND expires>unixepoch())
+    WHERE EXISTS (SELECT 1 FROM sessions WHERE digest=? AND role='admin' AND phone=? AND expires>${dialect(db).epoch})
       AND NOT EXISTS (
         SELECT 1 FROM (
-          SELECT date,time,title,capacity=1 AS individual,count(*) AS taken
-          FROM bookings WHERE slug=? AND cancelled=0 AND date||'T'||time>${localNowSQL}
+          SELECT date,time,title,capacity=1 AS individual,CAST(count(*) AS INTEGER) AS taken
+          FROM bookings WHERE slug=? AND cancelled=0 AND date||'T'||time>${dialect(db).localNow}
           GROUP BY date,time,title,capacity=1
         ) AS occupied
         WHERE NOT EXISTS (
-          SELECT 1 FROM json_each(?) AS rule
-          WHERE json_extract(rule.value,'$.day')=(CAST(strftime('%w',occupied.date) AS INTEGER)+6)%7+1
-            AND json_extract(rule.value,'$.time')=occupied.time
-            AND json_extract(rule.value,'$.title')=occupied.title
-            AND (json_extract(rule.value,'$.capacity')=1)=occupied.individual
-            AND json_extract(rule.value,'$.capacity')>=occupied.taken
+          ${dialect(db).matchingRule}
         )
       )
     ON CONFLICT(slug) DO UPDATE SET version=excluded.version,rules=excluded.rules
@@ -319,16 +330,17 @@ async function publish(db, request, data) {
     a.slug,
     json,
     a.version,
-  ).first()
+  )
+  const [updated] = await calendarWrite(db, a.slug, [change])
 
-  if (!updated) {
+  if (!updated.results.length) {
     // Diagnostic reads only. The rejected write did not mutate the calendar.
     const current = await owner(db, request)
     if (current.profile.version !== a.version) conflict(stale)
     const { results } = await sql(
       db,
-      `SELECT date,time,title,capacity=1 AS individual,count(*) AS taken
-      FROM bookings WHERE slug=? AND cancelled=0 AND date||'T'||time>${localNowSQL}
+      `SELECT date,time,title,capacity=1 AS individual,CAST(count(*) AS INTEGER) AS taken
+      FROM bookings WHERE slug=? AND cancelled=0 AND date||'T'||time>${dialect(db).localNow}
       GROUP BY date,time,title,capacity=1 ORDER BY date,time`,
       a.slug,
     ).all()
@@ -366,11 +378,11 @@ function published(row, slug) {
 async function calendar(db, slug) {
   const now = moscowTime(),
     today = now.slice(0, 10)
-  const [accounts, counts] = await db.batch([
+  const [accounts, counts] = await snapshot(db, [
     sql(db, 'SELECT * FROM admins WHERE slug=?', slug),
     sql(
       db,
-      `SELECT date,time,count(*) AS taken FROM bookings WHERE slug=? AND cancelled=0
+      `SELECT date,time,CAST(count(*) AS INTEGER) AS taken FROM bookings WHERE slug=? AND cancelled=0
       AND date>=? AND date<? GROUP BY date,time`,
       slug,
       today,
@@ -399,6 +411,7 @@ async function book(db, request, headers, data) {
     today = now.slice(0, 10)
   if (
     typeof slug !== 'string' ||
+    !/^[a-z0-9-]+$/.test(slug) ||
     typeof time !== 'string' ||
     typeof date !== 'string' ||
     !/^\d{4}-\d\d-\d\d$/.test(date) ||
@@ -431,15 +444,15 @@ async function book(db, request, headers, data) {
     durationMinutes: 60,
     timezone: 'Europe/Moscow',
   })
-  // D1 serializes the whole batch. Recheck the revision and the actual number
+  // Inside the transaction, recheck the revision and the actual number
   // of active seats at INSERT time. Subsequent writes are tied to the new key.
-  const [created] = await db.batch([
+  const [created] = await calendarWrite(db, slug, [
     sql(
       db,
       `INSERT INTO bookings (event_key,slug,admin,first,last,phone,date,time,title,capacity)
       SELECT ?,?,?,?,?,?,?,?,?,?
       WHERE coalesce((SELECT version FROM admins WHERE slug=?),?)=?
-        AND ?>${localNowSQL}
+        AND ?>${dialect(db).localNow}
         AND (SELECT count(*) FROM bookings WHERE slug=? AND date=? AND time=? AND cancelled=0)<?
         AND NOT EXISTS (SELECT 1 FROM bookings WHERE slug=? AND date=? AND time=? AND phone=? AND cancelled=0)
       RETURNING id`,
@@ -469,7 +482,7 @@ async function book(db, request, headers, data) {
     sql(
       db,
       `INSERT INTO outbox (booking_id,event_key,created_at,payload)
-      SELECT id,event_key,?,json_set(?, '$.bookingId', id) FROM bookings WHERE event_key=?`,
+      SELECT id,event_key,?,${dialect(db).eventPayload} FROM bookings WHERE event_key=?`,
       createdAt,
       payload,
       eventId,
@@ -511,8 +524,8 @@ async function cancel(db, request, data) {
   const cancelled = await sql(
     db,
     `UPDATE bookings SET cancelled=1
-    WHERE id=? AND phone=? AND cancelled=0 AND date||'T'||time>${localNowSQL}
-    AND EXISTS (SELECT 1 FROM sessions WHERE digest=? AND role='client' AND phone=? AND expires>unixepoch())
+    WHERE id=CAST(? AS BIGINT) AND phone=? AND cancelled=0 AND date||'T'||time>${dialect(db).localNow}
+    AND EXISTS (SELECT 1 FROM sessions WHERE digest=? AND role='client' AND phone=? AND expires>${dialect(db).epoch})
     RETURNING id`,
     data.id,
     phone,
@@ -521,7 +534,12 @@ async function cancel(db, request, data) {
   ).first()
   if (!cancelled) {
     await identity(db, request, 'client')
-    const row = await sql(db, 'SELECT cancelled FROM bookings WHERE id=? AND phone=?', data.id, phone).first()
+    const row = await sql(
+      db,
+      'SELECT cancelled FROM bookings WHERE id=CAST(? AS BIGINT) AND phone=?',
+      data.id,
+      phone,
+    ).first()
     if (!row) fail(404, 'Запись не найдена.')
     conflict(row.cancelled ? 'Эта запись уже отменена.' : 'После начала занятия отмена недоступна.')
   }
@@ -552,7 +570,7 @@ async function dashboard(db, request) {
   const {
     profile: { slug },
   } = await owner(db, request)
-  const [booked, events] = await db.batch([
+  const [booked, events] = await snapshot(db, [
     sql(db, 'SELECT * FROM bookings WHERE slug=? ORDER BY date,time,id', slug),
     sql(
       db,
@@ -612,8 +630,8 @@ async function drain(db) {
   for (const { booking_id: id } of results) {
     const claimed = await sql(
       db,
-      `UPDATE outbox SET attempts=attempts+1,next_attempt=unixepoch()+10
-      WHERE booking_id=? AND delivered=0 AND next_attempt<=unixepoch()
+      `UPDATE outbox SET attempts=attempts+1,next_attempt=${dialect(db).epoch}+10
+      WHERE booking_id=? AND delivered=0 AND next_attempt<=${dialect(db).epoch}
       RETURNING event_key,payload,attempts`,
       id,
     ).first()
@@ -635,7 +653,7 @@ async function drain(db) {
     const delay = 2 ** Math.min(claimed.attempts, 6)
     await sql(
       db,
-      `UPDATE outbox SET delivered=?,next_attempt=unixepoch()+?
+      `UPDATE outbox SET delivered=?,next_attempt=${dialect(db).epoch}+?
       WHERE booking_id=? AND attempts=? AND delivered=0`,
       delivered ? 1 : 0,
       delay,

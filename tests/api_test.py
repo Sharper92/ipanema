@@ -1,16 +1,18 @@
-"""Black-box API tests for the Worker and local D1. Python 3.9+ standard library.
+"""Black-box API tests for the Worker/D1 or Node/PostgreSQL. Python 3.9+.
 
 From the project directory after installing Node dependencies, run:
 
     python3 tests/api_test.py
 
-Each test starts the actual Worker on 127.0.0.1 with a fresh Miniflare data
-directory. No dependency on a remote database or a deployment.
+Each test starts the built server on 127.0.0.1 with a fresh Miniflare D1 or
+(IPANEMA_PG_TEST=1) an isolated PostgreSQL database on a local test cluster.
 """
 import concurrent.futures
 import datetime as dt
+import hashlib
 import http.client
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -19,6 +21,10 @@ import time
 import unittest
 from http.cookies import SimpleCookie
 from pathlib import Path
+
+POSTGRES = os.environ.get("IPANEMA_PG_TEST") == "1"
+LAUNCHER = "tests/pg-server.mjs" if POSTGRES else "scripts/serve.mjs"
+ARTIFACT = "release/index.cjs" if POSTGRES else "dist/server/index.js"
 
 
 def person(n, first="Мария", last="Лебедева"):
@@ -48,9 +54,9 @@ class Server:
 
     def start(self):
         log = self.base / "console.log"
-        data = (self.base / "d1").resolve()
+        data = (self.base / "database").resolve()
         data.mkdir(exist_ok=True)
-        args = ["node", "scripts/serve.mjs", "--port", "0", "--data", str(data)]
+        args = ["node", LAUNCHER, "--port", "0", "--data", str(data)]
         with log.open("wb") as stream:
             self.proc = subprocess.Popen(args, cwd=PROJECT, stdout=stream, stderr=stream)
         until = time.monotonic() + 45
@@ -466,6 +472,39 @@ class BookingTests(unittest.TestCase):
         self.delivered(switched, [booked])
         self.delivered(original, [])
 
+    def test_virtual_calendar_first_edit_racing_booking(self):
+        # There is no stored admin row before a demo owner's first publication.
+        owner = self.new().login("admin", 1)
+        old = owner.api("state")["admin"]
+        replacement = dict(slug="anna", version=old["version"], rules=[self.solo])
+        target = self.order("anna", 15, title="Бачата", capacity=8)
+        saved, booked = race([
+            lambda: owner.request("schedule", replacement)[0],
+            lambda: self.guest.request("book", target)[0],
+        ])
+        current = owner.api("state")["admin"]
+        if saved == 200:
+            self.assertIn(booked, (400, 409))
+            self.assertEqual(current["version"], old["version"] + 1)
+            self.assertEqual(current["rules"], [self.solo])
+            self.assertIsNone(self.guest.api("state")["client"])
+            self.delivered(owner, [])
+        else:
+            self.assertEqual(saved, 409)
+            self.assertEqual(booked, 200)
+            self.assertEqual(current, old)
+            self.assertEqual(self.taken("anna"), 1)
+            ids = list(self.guest.bookings())
+            self.assertEqual(len(ids), 1)
+            self.delivered(owner, ids)
+
+    def test_cancel_unknown_large_id_keeps_active_seat(self):
+        booking_id = self.guest.api("book", self.order("anna", 11))["id"]
+        self.guest.api("cancel", {"id": 2**53 - 1}, (404,))
+        self.guest.api("cancel", {"id": 2**53}, (400,))
+        self.assertEqual(self.guest.bookings()[booking_id]["status"], "active")
+        self.assertEqual(self.taken("anna"), 1)
+
     def test_register_same_admin_race(self):
         def register(n):
             phone = ("+79000000011", "8 (900) 000-00-11", "9000000011")[n % 3]
@@ -483,11 +522,12 @@ class BookingTests(unittest.TestCase):
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-if not (PROJECT / "scripts/serve.mjs").is_file():
+if not (PROJECT / LAUNCHER).is_file():
     PROJECT = Path.cwd()
 
 
 if __name__ == "__main__":
-    if not (PROJECT / "scripts/serve.mjs").is_file():
-        raise SystemExit("Run this test from the project directory containing scripts/serve.mjs.")
+    if not (PROJECT / LAUNCHER).is_file():
+        raise SystemExit(f"Run this test from the project directory containing {LAUNCHER}.")
+    print(ARTIFACT, "SHA-256", hashlib.sha256((PROJECT / ARTIFACT).read_bytes()).hexdigest(), flush=True)
     unittest.main(verbosity=2)

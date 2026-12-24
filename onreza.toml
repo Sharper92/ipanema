@@ -1,0 +1,12 @@
+[build]
+command = "npm run build:onreza"
+output_directory = "release"
+
+[deploy]
+compute = "process"
+runtime = "node"
+entry = "index.cjs"
+health_check_path = "/healthz"
+
+[env.declarations]
+DATABASE_TLS_URL = "sensitive"

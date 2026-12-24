@@ -10,12 +10,17 @@
     "build": "node scripts/build.mjs",
     "start": "node scripts/serve.mjs",
     "test": "python3 tests/api_test.py",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "build:onreza": "node scripts/build.mjs && node onreza/build.mjs",
+    "start:onreza": "node release/index.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.27.0",
     "miniflare": "^4.20260101.0",
     "playwright-core": "1.58.2",
     "prettier": "^3.6.2"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
   }
 }
