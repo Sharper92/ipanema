@@ -1,0 +1,21 @@
+{
+  "name": "ipanema-dance",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "python3 tests/api_test.py",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0",
+    "miniflare": "^4.20260101.0",
+    "playwright-core": "1.58.2",
+    "prettier": "^3.6.2"
+  }
+}

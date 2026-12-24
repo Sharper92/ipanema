@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.log
+.wrangler/
+.local/
+.DS_Store
+.env*
+*.db*
+*.sqlite*
+__pycache__/
